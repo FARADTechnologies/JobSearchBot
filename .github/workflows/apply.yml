@@ -1,0 +1,42 @@
+name: Applications
+
+# Posts whatever has been approved in the web UI and retries anything that
+# failed. The scraping workflow also runs a cycle when it finds a match; this
+# one exists so approving a letter does not have to wait for the next scrape.
+on:
+  schedule:
+    - cron: "25 */2 * * *"
+  workflow_dispatch: {}
+
+concurrency:
+  group: jobbot-apply
+  cancel-in-progress: false
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Send approved applications
+        env:
+          APPLY_ENABLED: ${{ vars.APPLY_ENABLED || 'false' }}
+          APPLY_AUTO_SEND: ${{ vars.APPLY_AUTO_SEND || 'false' }}
+          APPLY_MAX_PER_RUN: ${{ vars.APPLY_MAX_PER_RUN || '5' }}
+          DATA_REPO: ${{ vars.DATA_REPO }}
+          DATA_REPO_TOKEN: ${{ secrets.DATA_REPO_TOKEN }}
+          GMAIL_ADDRESS: ${{ secrets.GMAIL_ADDRESS }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          GMAIL_DISPLAY_NAME: ${{ vars.GMAIL_DISPLAY_NAME }}
+          PYTHONUTF8: "1"
+        run: python -m jobbot --apply-only
