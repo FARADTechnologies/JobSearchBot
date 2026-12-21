@@ -4,6 +4,7 @@ import argparse
 import sys
 from datetime import datetime, timezone
 
+from .apply import Workspace, draft_pending, run_apply_cycle, send_queued
 from .classifier import classify_job, positive_signals
 from .config import Config, load_config
 from .matching import profile_terms, score_job, title_overlap
@@ -22,9 +23,21 @@ def main() -> None:
     parser.add_argument("--max", type=int, default=None, help="Override max candidate jobs enriched per run.")
     parser.add_argument("--remote-only", action="store_true", help="Run only the global remote track (skip jobsearch.az).")
     parser.add_argument("--show-llm", action="store_true", help="Print the full LLM prompt + raw response for every batch.")
+    parser.add_argument("--apply-only", action="store_true", help="Only draft and send approved applications (no scraping).")
     args = parser.parse_args()
 
     config = load_config()
+
+    # Sends whatever the web UI has approved since the last pass. Separate from
+    # scraping so approving a letter does not have to wait for the next scrape.
+    if args.apply_only:
+        if not config.apply_enabled:
+            print("Applications are switched off (APPLY_ENABLED is not set).")
+            return
+        workspace = Workspace(config)
+        draft_pending(workspace)
+        send_queued(workspace, dry_run=args.dry_run)
+        return
 
     # Lightweight mode for the frequent remote-only workflow: no site scrape.
     if args.remote_only:
@@ -315,6 +328,24 @@ def run_legacy(config: Config, jobs: list[Job], session, args) -> None:
         seen.save()
 
     print(f"Legacy processed {processed}. Matched {len(matches)} jobs.")
+
+    # ---- Applications: mail the ones that only need a mail, park the rest ----
+    if config.apply_enabled and matches:
+        try:
+            applicable = [
+                (job, classification)
+                for job, classification in matches
+                if classification.label == "HIGH_MATCH" or not config.apply_high_match_only
+            ]
+            run_apply_cycle(
+                config,
+                [job for job, _ in applicable],
+                scores={job.id: c.confidence for job, c in applicable},
+                reasons={job.id: c.reason for job, c in applicable},
+                dry_run=args.dry_run,
+            )
+        except Exception as exc:  # noqa: BLE001 - applying must never break alerts.
+            print(f"Application flow failed: {exc}", file=sys.stderr)
 
     if not config.telegram_enabled and not args.dry_run:
         print(

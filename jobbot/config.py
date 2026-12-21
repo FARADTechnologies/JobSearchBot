@@ -37,10 +37,33 @@ class Config:
     llm_judge_max: int
     remote_min_salary: int
     remote_digest: bool
+    # Applying by email + the manual queue behind the web UI
+    apply_enabled: bool
+    apply_auto_send: bool
+    apply_max_per_run: int
+    apply_high_match_only: bool
+    gmail_address: str
+    gmail_app_password: str
+    gmail_display_name: str
+    data_repo: str
+    data_repo_token: str
+    data_repo_branch: str
+    applications_path: str
+    profile_path: str
+    local_data_dir: str
 
     @property
     def adzuna_enabled(self) -> bool:
         return bool(self.adzuna_app_id and self.adzuna_app_key)
+
+    @property
+    def data_repo_enabled(self) -> bool:
+        """Application state lives in a private repo, never in the public one."""
+        return bool(self.data_repo and self.data_repo_token)
+
+    @property
+    def gmail_enabled(self) -> bool:
+        return bool(self.gmail_address and self.gmail_app_password)
 
     @property
     def telegram_enabled(self) -> bool:
@@ -91,4 +114,22 @@ def load_config() -> Config:
         remote_min_salary=int(os.getenv("REMOTE_MIN_SALARY", "0")),
         remote_digest=os.getenv("REMOTE_DIGEST", "false").strip().lower()
         in {"1", "true", "yes", "y", "on"},
+        apply_enabled=os.getenv("APPLY_ENABLED", "false").strip().lower()
+        in {"1", "true", "yes", "y", "on"},
+        # Off by default on purpose: a letter goes to a real employer under the
+        # user's own name, so the first mode is "draft and wait for approval".
+        apply_auto_send=os.getenv("APPLY_AUTO_SEND", "false").strip().lower()
+        in {"1", "true", "yes", "y", "on"},
+        apply_max_per_run=int(os.getenv("APPLY_MAX_PER_RUN", "5")),
+        apply_high_match_only=os.getenv("APPLY_HIGH_MATCH_ONLY", "true").strip().lower()
+        in {"1", "true", "yes", "y", "on"},
+        gmail_address=os.getenv("GMAIL_ADDRESS", "").strip(),
+        gmail_app_password=os.getenv("GMAIL_APP_PASSWORD", "").strip(),
+        gmail_display_name=os.getenv("GMAIL_DISPLAY_NAME", "").strip(),
+        data_repo=os.getenv("DATA_REPO", "").strip(),
+        data_repo_token=os.getenv("DATA_REPO_TOKEN", "").strip(),
+        data_repo_branch=os.getenv("DATA_REPO_BRANCH", "main").strip(),
+        applications_path=os.getenv("APPLICATIONS_PATH", "applications.json").strip(),
+        profile_path=os.getenv("PROFILE_PATH", "profile.json").strip(),
+        local_data_dir=os.getenv("LOCAL_DATA_DIR", ".local").strip(),
     )

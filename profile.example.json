@@ -1,0 +1,44 @@
+{
+  "_comment": [
+    "Template for the profile the application letters are built from.",
+    "The real file lives in the PRIVATE data repository (DATA_REPO) as profile.json,",
+    "or in the gitignored local data directory for offline runs.",
+    "It holds contact details and a CV, so it must never be committed here."
+  ],
+
+  "full_name": "Name Surname",
+  "email": "you@example.com",
+  "phone": "+994 XX XXX XX XX",
+  "location": "Baku, Azerbaijan",
+  "linkedin": "https://www.linkedin.com/in/your-handle",
+  "github": "https://github.com/your-handle",
+
+  "cv_file": "cv/CV.pdf",
+
+  "highlights": {
+    "az": [
+      "Robototexnika və Mexatronika mühəndisi; Python, C/C++ və gömülü sistemlər (Raspberry Pi, Jetson, sensorlar, mühərrik sürücüləri) üzrə təcrübə.",
+      "Kompüter görmə və maşın öyrənməsi: YOLO, OpenCV, seqmentasiya və obyekt izləmə layihələri.",
+      "SOLIDWORKS, 3D çap və CNC - dizayndan istehsala qədər bütün mərhələlər.",
+      "Robototexnika və STEAM üzrə tədris təcrübəsi; süni intellekt alətləri ilə işləməyə tam hazıram."
+    ],
+    "en": [
+      "Robotics & Mechatronics engineer with hands-on Python, C/C++ and embedded work (Raspberry Pi, Jetson, sensors, motor drivers).",
+      "Computer vision and machine learning: YOLO, OpenCV, segmentation and object tracking projects.",
+      "SOLIDWORKS, 3D printing and CNC - comfortable taking a design all the way to a manufactured part.",
+      "Experience teaching robotics and STEAM, and fluent with AI-assisted engineering workflows."
+    ],
+    "ru": [
+      "Инженер по робототехнике и мехатронике; практический опыт с Python, C/C++ и встраиваемыми системами (Raspberry Pi, Jetson, датчики, драйверы двигателей).",
+      "Компьютерное зрение и машинное обучение: проекты с YOLO, OpenCV, сегментацией и трекингом объектов.",
+      "SOLIDWORKS, 3D-печать и ЧПУ - от проектирования до готовой детали.",
+      "Опыт преподавания робототехники и STEAM, уверенная работа с AI-инструментами."
+    ]
+  },
+
+  "closing_note": {
+    "az": "",
+    "en": "",
+    "ru": ""
+  }
+}
