@@ -42,6 +42,17 @@ Copy-Item .env.example .env   # fill in the values
 Privacy rule: **CVs are personal data** — they are only sent to providers that do not
 train on the data (Groq/Cohere). Details: [ARCHITECTURE.md](ARCHITECTURE.md).
 
+## Match quality
+
+Keyword rules only narrow the listings down; an LLM then reads each candidate and
+returns yes / maybe / no with a reason. If every model is out of quota the keyword
+rules take over for alerts, but such a match is never applied to.
+
+`python -m jobbot.evaluate` scores both on the labelled listings in
+[`tests/golden_az.json`](tests/golden_az.json). `python -m unittest discover tests`
+runs the offline checks. If a scrape returns almost nothing, the bot sends a
+Telegram alert and the run fails instead of finishing green.
+
 ## Applying
 
 Most Azerbaijan employers ask for nothing more than a mail: in a 100-listing

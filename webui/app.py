@@ -12,8 +12,10 @@ Telegram.
 
 from __future__ import annotations
 
+import hmac
 import os
 import sys
+import time
 from pathlib import Path
 
 import streamlit as st
@@ -30,6 +32,7 @@ from jobbot.store import mutate  # noqa: E402
 st.set_page_config(page_title="JobSearchBot", page_icon="📨", layout="wide")
 
 SETTING_KEYS = (
+    "APP_PASSWORD",
     "DATA_REPO",
     "DATA_REPO_TOKEN",
     "DATA_REPO_BRANCH",
@@ -44,6 +47,7 @@ SETTING_KEYS = (
 STATUS_LABELS = {
     app.DRAFTED: "Awaiting approval",
     app.QUEUED: "Queued to send",
+    app.SENDING: "Sending",
     app.SENT: "Sent",
     app.FAILED: "Failed",
     app.MANUAL: "Needs you",
@@ -67,6 +71,38 @@ def settings() -> None:
         value = secrets.get(key)
         if value:
             os.environ[key] = str(value)
+
+
+def require_login() -> None:
+    """Stop the page unless the visitor knows APP_PASSWORD.
+
+    The hosted app has a public address and can read the CV and send mail as the
+    user, so without a password it stays closed rather than open.
+    """
+    settings()
+    expected = os.getenv("APP_PASSWORD", "")
+    if not expected:
+        if not os.getenv("DATA_REPO_TOKEN") and not os.getenv("GMAIL_APP_PASSWORD"):
+            return  # Local layout run: nothing private is reachable.
+        st.error("APP_PASSWORD is not set. Add it under Settings > Secrets to open this app.")
+        st.stop()
+    if len(expected) < 12:
+        st.error("APP_PASSWORD is too short. Use at least 12 characters.")
+        st.stop()
+    if st.session_state.get("signed_in"):
+        return
+
+    st.title("JobSearchBot")
+    with st.form("login"):
+        attempt = st.text_input("Password", type="password")
+        submitted = st.form_submit_button("Open")
+    if submitted:
+        if hmac.compare_digest(attempt.encode(), expected.encode()):
+            st.session_state["signed_in"] = True
+            st.rerun()
+        time.sleep(2)
+        st.error("Wrong password.")
+    st.stop()
 
 
 @st.cache_resource
@@ -102,6 +138,13 @@ def update_record(workspace, record_id: str, **fields) -> None:
 def send_one(workspace, config, record: dict) -> tuple[bool, str]:
     profile = workspace.profile()
     attachment = workspace.attachment(profile)
+    claimed = mutate(
+        workspace.applications,
+        lambda current: app.claim(current, {record["id"]}, {app.DRAFTED, app.QUEUED}),
+    )
+    if not claimed:
+        return False, "This letter is already being sent or was handled elsewhere."
+    record = claimed[0]
     try:
         with GmailSender(
             config.gmail_address,
@@ -120,7 +163,6 @@ def send_one(workspace, config, record: dict) -> tuple[bool, str]:
             record["id"],
             status=app.FAILED,
             error=str(exc),
-            attempts=int(record.get("attempts") or 0) + 1,
         )
         return False, str(exc)
 
@@ -131,7 +173,6 @@ def send_one(workspace, config, record: dict) -> tuple[bool, str]:
         sent_at=app.now_iso(),
         error="",
         message_id=message_id,
-        attempts=int(record.get("attempts") or 0) + 1,
     )
     return True, message_id
 
@@ -158,6 +199,8 @@ def meta_row(record: dict) -> None:
 
 # ---------------------------------------------------------------------------
 
+require_login()
+
 try:
     workspace, config = get_workspace()
 except Exception as exc:  # noqa: BLE001
@@ -181,7 +224,7 @@ top[0].metric("Needs you", counts.get(app.MANUAL, 0))
 top[1].metric("Awaiting approval", counts.get(app.DRAFTED, 0))
 top[2].metric("Queued", counts.get(app.QUEUED, 0))
 top[3].metric("Sent", counts.get(app.SENT, 0))
-top[4].metric("Problems", counts.get(app.FAILED, 0))
+top[4].metric("Problems", counts.get(app.FAILED, 0) + counts.get(app.SENDING, 0))
 
 if st.button("Refresh"):
     st.cache_data.clear()
@@ -284,12 +327,18 @@ with tabs[2]:
 
 # --- Problems ----------------------------------------------------------------
 with tabs[3]:
-    failed = by_status(records, app.FAILED)
+    failed = by_status(records, app.FAILED, app.SENDING)
     if not failed:
         st.success("No failures.")
     for record in failed:
         with st.expander(job_header(record), expanded=True):
-            st.error(record.get("error") or "Unknown error")
+            if record.get("status") == app.SENDING:
+                st.warning(
+                    "Sending started but never finished. Check the Sent folder in Gmail "
+                    "before trying again, so the employer does not get it twice."
+                )
+            else:
+                st.error(record.get("error") or "Unknown error")
             st.caption(f"Attempts: {record.get('attempts', 0)}  -  To: {record.get('recipient')}")
             actions = st.columns(2)
             if actions[0].button("Try again", key=f"retry-{record['id']}"):

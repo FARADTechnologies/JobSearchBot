@@ -33,10 +33,14 @@ class Config:
     adzuna_app_key: str
     gemini_api_key: str
     gemini_model: str
+    gemini_fallback_models: tuple[str, ...]
     llm_judge_enabled: bool
     llm_judge_max: int
     remote_min_salary: int
     remote_digest: bool
+    # Azerbaijan track
+    az_judge_enabled: bool
+    min_expected_jobs: int
     # Applying by email + the manual queue behind the web UI
     apply_enabled: bool
     apply_auto_send: bool
@@ -108,6 +112,16 @@ def load_config() -> Config:
         adzuna_app_key=os.getenv("ADZUNA_APP_KEY", "").strip(),
         gemini_api_key=os.getenv("GEMINI_API_KEY", "").strip(),
         gemini_model=os.getenv("GEMINI_MODEL", "gemini-3-flash-preview").strip(),
+        gemini_fallback_models=tuple(
+            name.strip()
+            for name in os.getenv(
+                "GEMINI_FALLBACK_MODELS", "gemini-3.5-flash-lite,gemini-3.1-flash-lite"
+            ).split(",")
+            if name.strip()
+        ),
+        az_judge_enabled=os.getenv("AZ_JUDGE_ENABLED", "true").strip().lower()
+        in {"1", "true", "yes", "y", "on"},
+        min_expected_jobs=int(os.getenv("MIN_EXPECTED_JOBS", "300")),
         llm_judge_enabled=os.getenv("LLM_JUDGE_ENABLED", "true").strip().lower()
         in {"1", "true", "yes", "y", "on"},
         llm_judge_max=int(os.getenv("LLM_JUDGE_MAX", "100")),
