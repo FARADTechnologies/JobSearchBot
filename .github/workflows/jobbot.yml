@@ -39,6 +39,7 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           # Remote track runs in its own faster workflow (remote.yml).
           REMOTE_TRACK_ENABLED: "false"
           # Applying: the queue and the CV live in the private data repo, never

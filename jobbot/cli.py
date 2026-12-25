@@ -7,11 +7,12 @@ from datetime import datetime, timezone
 from .apply import Workspace, draft_pending, run_apply_cycle, send_queued
 from .classifier import classify_job, positive_signals
 from .config import Config, load_config
+from .judge import AZ_PROFILE_SPEC, evaluate_batch
 from .matching import profile_terms, score_job, title_overlap
-from .models import Job
+from .models import Classification, Job
 from .scraper import build_session, enrich_job, fetch_all_jobs
 from .state import SeenStore
-from .telegram import build_batch_messages, send_matches
+from .telegram import build_batch_messages, send_matches, send_text
 
 
 def main() -> None:
@@ -48,6 +49,9 @@ def main() -> None:
 
     jobs = fetch_all_jobs(session=session)
     print(f"Scraped {len(jobs)} jobs.")
+    scrape_broken = len(jobs) < config.min_expected_jobs
+    if scrape_broken and not args.dry_run:
+        report_broken_scrape(config, len(jobs))
 
     # ---- Faz 1: multi-user flow (Supabase-backed). Skipped in dry-run. ----
     if config.supabase_enabled and not args.dry_run:
@@ -66,6 +70,24 @@ def main() -> None:
             run_remote_track(config, args)
         except Exception as exc:  # noqa: BLE001
             print(f"Remote track failed: {exc}", file=sys.stderr)
+
+    # A red run is the second alarm: the December outage went unnoticed because
+    # every run that scraped nothing still finished green.
+    if scrape_broken:
+        sys.exit(1)
+
+
+def report_broken_scrape(config: Config, count: int) -> None:
+    try:
+        send_text(
+            config,
+            config.telegram_chat_id,
+            f"\u26a0\ufe0f JobSearch.az returned only {count} listings (normally around 2000). "
+            "The site has probably changed, so Azerbaijan jobs may be missing until the "
+            "scraper is fixed.",
+        )
+    except Exception as exc:  # noqa: BLE001
+        print(f"Could not send the outage alert: {exc}", file=sys.stderr)
 
 
 # ------------------------------------------------------------ global remote track
@@ -97,8 +119,6 @@ def run_remote_track(config: Config, args) -> None:
 
     # Stage 2 - LLM judge (batched) decides fit against the candidate profile.
     if use_llm and fresh:
-        from .judge import evaluate_batch
-
         to_judge = fresh[: config.llm_judge_max]
         verdicts = evaluate_batch(to_judge, config, debug=getattr(args, "show_llm", False))
         scored = []
@@ -265,6 +285,52 @@ def run_multiuser(config: Config, jobs: list[Job], session) -> None:
 # ---------------------------------------------------------------- legacy
 
 
+LLM_LABELS = {"yes": "HIGH_MATCH", "maybe": "MAYBE_MATCH", "no": "NO_MATCH"}
+
+
+def judge_az(config: Config, jobs: list[Job], log=print, debug: bool = False) -> dict[str, Classification]:
+    """Ask the LLM about each listing. Jobs it could not judge are left out."""
+    if not (jobs and config.az_judge_enabled and config.llm_judge_enabled and config.gemini_api_key):
+        return {}
+
+    raw = evaluate_batch(
+        [
+            {
+                "id": job.id,
+                "title": job.title,
+                "company": job.company,
+                "description": job.description,
+                "source": "jobsearch.az",
+            }
+            for job in jobs
+        ],
+        config,
+        batch_size=15,
+        log=log,
+        debug=debug,
+        spec=AZ_PROFILE_SPEC,
+        desc_chars=1500,
+    )
+
+    out: dict[str, Classification] = {}
+    for job in jobs:
+        verdict = raw.get(job.id) or {}
+        label = LLM_LABELS.get(str(verdict.get("decision", "")).lower())
+        if not label:
+            continue
+        try:
+            score = max(0, min(100, int(verdict.get("score") or 0)))
+        except (TypeError, ValueError):
+            score = 0
+        out[job.id] = Classification(
+            label=label,
+            confidence=score,
+            reason=str(verdict.get("why_fits") or verdict.get("reason") or ""),
+            source="llm",
+        )
+    return out
+
+
 def run_legacy(config: Config, jobs: list[Job], session, args) -> None:
     seen = SeenStore(config.seen_db_path)
     new_jobs = [job for job in jobs if not seen.has(job.id)]
@@ -285,6 +351,7 @@ def run_legacy(config: Config, jobs: list[Job], session, args) -> None:
 
     processed = 0
     matches: list = []
+    detailed_jobs: list[Job] = []
 
     for job in candidates[:limit]:
         processed += 1
@@ -296,7 +363,17 @@ def run_legacy(config: Config, jobs: list[Job], session, args) -> None:
             print(f"    SKIP (fetch error): {exc}", file=sys.stderr)
             continue
 
-        classification = classify_job(detailed_job, config)
+        detailed_jobs.append(detailed_job)
+
+    # Stage 2 - an LLM reads each listing; keywords alone cannot tell an English
+    # teacher who "programs" lessons from someone who teaches programming.
+    verdicts = judge_az(config, detailed_jobs, debug=args.show_llm)
+
+    for detailed_job in detailed_jobs:
+        # No verdict (model down or out of quota): fall back to the keyword rules
+        # so alerts keep arriving. Such matches are never applied to.
+        classification = verdicts.get(detailed_job.id) or classify_job(detailed_job, config)
+        print(f"  {detailed_job.title}")
         print(
             f"    {classification.label} {classification.confidence}% "
             f"({classification.source}) - {classification.reason}"
@@ -309,7 +386,7 @@ def run_legacy(config: Config, jobs: list[Job], session, args) -> None:
         if should_send:
             matches.append((detailed_job, classification))
         elif not args.dry_run:
-            seen.add(job.id)
+            seen.add(detailed_job.id)
 
     if args.dry_run:
         print("\n----- Telegram preview -----")
@@ -335,7 +412,8 @@ def run_legacy(config: Config, jobs: list[Job], session, args) -> None:
             applicable = [
                 (job, classification)
                 for job, classification in matches
-                if classification.label == "HIGH_MATCH" or not config.apply_high_match_only
+                if classification.source == "llm"
+                and (classification.label == "HIGH_MATCH" or not config.apply_high_match_only)
             ]
             run_apply_cycle(
                 config,

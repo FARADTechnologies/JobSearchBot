@@ -9,6 +9,8 @@ from .models import Job
 #
 #   drafted  -> a letter is written and waiting for the user to approve it
 #   queued   -> approved; the next sender run will post it
+#   sending  -> claimed by a sender. Left here only if it died mid-send, when
+#               nobody knows whether the mail went out: a person has to check
 #   sent     -> the mail left Gmail
 #   failed   -> sending raised; kept for retry, with the error attached
 #   manual   -> the employer wants a portal form or a phone call, so only a
@@ -19,6 +21,7 @@ from .models import Job
 
 DRAFTED = "drafted"
 QUEUED = "queued"
+SENDING = "sending"
 SENT = "sent"
 FAILED = "failed"
 MANUAL = "manual"
@@ -136,6 +139,16 @@ def sendable(records: list[dict], max_attempts: int = 3) -> list[dict]:
             continue
         out.append(record)
     return out
+
+
+def claim(records: list[dict], ids: set[str], allowed: set[str]) -> list[dict]:
+    """Mark entries as being sent. Returns only the ones this caller got."""
+    claimed = []
+    for record in records:
+        if record.get("id") in ids and record.get("status") in allowed:
+            set_status(record, SENDING, attempts=int(record.get("attempts") or 0) + 1)
+            claimed.append(dict(record))
+    return claimed
 
 
 def summary(records: list[dict]) -> dict[str, int]:

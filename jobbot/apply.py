@@ -164,6 +164,13 @@ def send_queued(workspace: Workspace, log=print, dry_run: bool = False) -> dict[
     if (profile.get("cv_file") or "").strip() and not attachment:
         log("Applications: CV named in the profile is missing, sending without it.")
 
+    # Claim first, in the shared store: the web UI may be sending at the same
+    # moment, and an employer must never get the same letter twice.
+    ids = {record["id"] for record in batch}
+    batch = mutate(
+        workspace.applications, lambda current: app.claim(current, ids, app.SENDABLE_STATUSES)
+    )
+
     outcomes: dict[str, dict] = {}
     try:
         with GmailSender(
@@ -188,15 +195,17 @@ def send_queued(workspace: Workspace, log=print, dry_run: bool = False) -> dict[
                     result["sent"] += 1
                     log(f"  sent -> {record['recipient']} | {record['title']}")
     except MailError as exc:
-        log(f"Applications: Gmail unavailable, nothing sent ({exc}).")
-        return result
+        log(f"Applications: Gmail unavailable ({exc}).")
+        for record in batch:
+            if record["id"] not in outcomes:
+                outcomes[record["id"]] = {"ok": False, "error": str(exc)}
+                result["failed"] += 1
 
     def change(records: list[dict]) -> None:
         for record in records:
             outcome = outcomes.get(record.get("id", ""))
             if not outcome:
                 continue
-            record["attempts"] = int(record.get("attempts") or 0) + 1
             if outcome["ok"]:
                 app.set_status(
                     record,
